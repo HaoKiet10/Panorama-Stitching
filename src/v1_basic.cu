@@ -150,6 +150,78 @@ void selectTopK(Keypoint* cand, int n, cudaStream_t stream) {
 //   starts black, so pixels covered by neither image can simply return.
 __global__ void warpBlendKernel(const uint8_t* A, int wA, int hA, const uint8_t* B, int wB, int hB, Mat3f Hi, int ox,
                                 int oy, uint8_t* out, int outW, int outH) {
+    int r = blockIdx.y * blockDim.y + threadIdx.y;
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if(r >= 0 && r < outH && c >= 0 && c < outW) {
+        // find corresponding location of this pix on A
+        int py = r + oy, px = c + ox;
+
+        // find corresponding loc of this pix on B
+        float qx, qy;
+        applyHf(Hi.m, float(px), float(py), qx, qy);
+
+        // get weights of A and B
+        float weightA = 0.0f;
+        uint8_t colorA[3] = {0, 0, 0};
+        if (px >= 0 && px < wA && py >= 0 && py < hA) {
+            int idxA = (py * wA + px) * 3;
+            colorA[0] = A[idxA];
+            colorA[1] = A[idxA + 1];
+            colorA[2] = A[idxA + 2];
+
+            weightA = edgeDistance(float(px), float(py), float(wA), float(hA));
+        }
+        
+        float weightB = 0.0f;
+        float colorB[3] = {0.0f, 0.0f, 0.0f};
+        if (qx >= 0 && qx < wB && qy >= 0 && qy < hB) {
+            weightB = edgeDistance(qx, qy, float(wB), float(hB));
+
+            // bilinear interpolation to find non-int pixel location's color.
+            int x0 = (int)floorf(qx);
+            int y0 = (int)floorf(qy);
+            int x1 = x0 + 1;
+            int y1 = y0 + 1;
+            
+            float dx = qx - float(x0), dy = qy - float(y0);
+            x0 = clampInt(x0, 0, wB - 1);
+            x1 = clampInt(x1, 0, wB - 1);
+            y0 = clampInt(y0, 0, hB - 1);
+            y1 = clampInt(y1, 0, hB - 1);
+
+            for(int ch = 0; ch < 3; ch++) {
+                float p00 = B[(y0 * wB + x0) * 3 + ch];
+                float p01 = B[(y0 * wB + x1) * 3 + ch];
+                float p10 = B[(y1 * wB + x0) * 3 + ch];
+                float p11 = B[(y1 * wB + x1) * 3 + ch];
+
+                colorB[ch] = (1 - dy) * ((1 - dx) * p00 + dx * p01) + dy * ((1 - dx) * p10 + dx * p11);
+            }
+        }
+
+        // blend A and B colors
+        int outIdx = (r * outW + c) * 3;
+        // case: in both images
+        if(weightA > 0.0f && weightB > 0.0f) {
+            float sumW = weightA + weightB;
+            for(int ch = 0; ch < 3; ch++) {
+                float blended = (weightA * colorA[ch] + weightB * colorB[ch]) / sumW;
+                out[outIdx + ch] = (uint8_t)clampInt(roundToInt(blended), 0, 255);
+            }
+        }
+        // case: in A only
+        else if(weightA > 0.0f) {
+            for(int ch = 0; ch < 3; ch++) {
+                out[outIdx + ch] = colorA[ch];
+            }
+        }
+        // case: in B only
+        else if(weightB > 0.0f) {
+            for(int ch = 0; ch < 3; ch++) {
+                out[outIdx + ch] = (uint8_t)clampInt(roundToInt(colorB[ch]), 0, 255);
+            }
+        }
+    }
 }
 
 // =====================================================================================
