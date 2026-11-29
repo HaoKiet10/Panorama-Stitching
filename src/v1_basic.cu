@@ -76,6 +76,28 @@ __global__ void blurColsKernel(const float* in, float* out, int w, int h, const 
 //   gx, gy from the 3x3 Sobel filters p.sobelX / p.sobelY with clamp-to-edge, summed in V0's
 //   order (i over rows, then j over columns); then ixx = gx * gx, iyy = gy * gy, ixy = gx * gy.
 __global__ void sobelProductsKernel(const float* img, int w, int h, Params p, float* ixx, float* iyy, float* ixy) {
+    int r = blockDim.y * blockIdx.y + threadIdx.y;
+    int c = blockDim.x * blockIdx.x + threadIdx.x;
+    if(r >= 0 && r < h && c >= 0 && c < w) {
+        float gx = 0.0f, gy = 0.0f;
+        for(int i = 0; i < 3; i++) {
+            for(int j = 0; j < 3; j++) {
+                int curRow = clampInt(r + i - 1, 0, h - 1);
+                int curCol = clampInt(c + j - 1, 0, w - 1);
+
+                int filterIdx = i * 3 + j;
+                int imgWindowIdx = curRow * w + curCol;
+
+                gx += img[imgWindowIdx] * p.sobelX[filterIdx];
+                gy += img[imgWindowIdx] * p.sobelY[filterIdx];
+            }
+        }
+        
+        int imgIdx = r * w + c;
+        ixx[imgIdx] = gx * gx;
+        ixy[imgIdx] = gx * gy;
+        iyy[imgIdx] = gy * gy;
+    }
 }
 
 // TODO (Đăng): last step of V0's harrisResponse, one thread per pixel:
@@ -84,6 +106,15 @@ __global__ void sobelProductsKernel(const float* img, int w, int h, Params p, fl
 //   blurRowsKernel / blurColsKernel on each of them, like V0's three gaussianBlur calls).
 __global__ void harrisResponseKernel(const float* sxx, const float* syy, const float* sxy, float* R, int w, int h,
                                      float k) {
+    int r = blockIdx.y * blockDim.y + threadIdx.y;
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if(r >= 0 && r < h && c >= 0 && c < w) {
+        int imgIdx = r * w + c;
+        float det = sxx[imgIdx] * syy[imgIdx] - sxy[imgIdx] * sxy[imgIdx];
+        float trace = sxx[imgIdx] + syy[imgIdx];
+
+        R[imgIdx] = det - k * trace * trace;
+    }
 }
 
 // TODO (Bình): step 1 of V0's selectKeypoints, one thread per pixel:
