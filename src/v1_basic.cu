@@ -343,8 +343,6 @@ void runV1(const ImageU8& A, const ImageU8& B, const Params& p, Result& result, 
     computeCanvas(A.width, A.height, B.width, B.height, result.H, ox, oy, outW, outH);
     double Hi[9];
     const bool invertible = invertH(result.H, Hi);
-    Mat3f Hif;
-    for (int k = 0; k < 9; k++) Hif.m[k] = (float)Hi[k];  // float, like V0's warpAndBlend
 
     const size_t outBytes = (size_t)outW * outH * 3;
     uint8_t* d_out;
@@ -352,6 +350,8 @@ void runV1(const ImageU8& A, const ImageU8& B, const Params& p, Result& result, 
     timer.Start();
     CHECK(cudaMemset(d_out, 0, outBytes));  // black where neither image covers the canvas
     if (invertible) {
+        Mat3f Hif;
+        for (int k = 0; k < 9; k++) Hif.m[k] = (float)Hi[k];  // float, like V0's warpAndBlend
         warpBlendKernel<<<gridFor(outW, outH), BLOCK>>>(d_rgb[0], A.width, A.height, d_rgb[1], B.width, B.height, Hif,
                                                          ox, oy, d_out, outW, outH);
         CHECK(cudaGetLastError());
