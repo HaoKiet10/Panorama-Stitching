@@ -53,6 +53,13 @@
 //   Same formula and order as V0's toGray:  gray = R * .299f + G * .587f + B * .114f
 //   rgb is w * h * 3 bytes (RGB interleaved), gray is w * h floats.
 __global__ void rgbToGrayKernel(const uint8_t* rgb, float* gray, int w, int h) {
+    int x = blockDim.x * blockIdx.x + threadIdx.x;
+    int y = blockDim.y * blockIdx.y + threadIdx.y;
+
+    if (x < w && y < h) {
+        int index = y * w + x;
+        gray[index] = rgb[index * 3] * .299f + rgb[index * 3 + 1] * .587f + rgb[index * 3 + 2] * .114f; 
+    }
 }
 
 // TODO: horizontal pass of V0's gaussianBlur, one thread per pixel:
@@ -61,10 +68,32 @@ __global__ void rgbToGrayKernel(const uint8_t* rgb, float* gray, int w, int h) {
 //   k is the device copy of gaussianKernel(...), 2 * radius + 1 floats.
 //   Stage 2 reuses this kernel for the Harris window, so keep it generic.
 __global__ void blurRowsKernel(const float* in, float* out, int w, int h, const float* k, int radius) {
+    int x = blockDim.x * blockIdx.x + threadIdx.x;
+    int y = blockDim.y * blockIdx.y + threadIdx.y;
+
+    if (x >= w || y >= h) return;
+
+    int position = y * w + x;
+    out[y * w + x] = 0;
+    for (int i = -radius; i <= radius; i++) {
+        int index = y * w + clampInt(x + i, 0, w - 1);
+        out[position] += in[index] * k[i + radius];
+    }
 }
 
 // TODO: vertical pass, the same with clampInt(y + i, 0, h - 1).
 __global__ void blurColsKernel(const float* in, float* out, int w, int h, const float* k, int radius) {
+    int x = blockDim.x * blockIdx.x + threadIdx.x;
+    int y = blockDim.y * blockIdx.y + threadIdx.y;
+
+    if (x >= w || y >= h) return;
+
+    int position = y * w + x;
+    out[y * w + x] = 0;
+    for (int i = -radius; i <= radius; i++) {
+        int index = clampInt(y + i, 0, h - 1) * w + x;
+        out[position] += in[index] * k[i + radius];
+    }
 }
 
 // =====================================================================================
