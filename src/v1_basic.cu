@@ -154,6 +154,30 @@ __global__ void harrisResponseKernel(const float* sxx, const float* syy, const f
 //   The atomic makes the order of cand random; selectTopK's sort makes it deterministic.
 __global__ void nmsCompactKernel(const float* R, int w, int h, int border, int nmsRadius, Keypoint* cand,
                                  int capacity, int* count) {
+    int r = blockIdx.y * blockDim.y + threadIdx.y;
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= h || c >= w) return;
+    if (r < border || r >= h - border || c < border || c >= w - border) return;
+
+    int idx = r * w + c;
+    float curR = R[idx];
+    if (!(curR > 0.0f)) return;
+
+    for (int dr = -nmsRadius; dr <= nmsRadius; dr++) {
+        int nr = clampInt(r + dr, 0, h - 1);
+        for (int dc = -nmsRadius; dc <= nmsRadius; dc++) {
+            if (dr == 0 && dc == 0) continue;
+            int nc = clampInt(c + dc, 0, w - 1);
+            int nbIdx = nr * w + nc;
+            float nbR = R[nbIdx];
+            if (curR < nbR || (curR == nbR && nbIdx < idx)) return;
+        }
+    }
+
+    int slot = atomicAdd(count, 1);
+    if (slot < capacity) {
+        cand[slot] = {c, r, curR, 0.0f};
+    }
 }
 
 // TODO (Bình): sort the n candidates on the device, strongest first, in V0's order, on the
@@ -162,9 +186,8 @@ __global__ void nmsCompactKernel(const float* R, int w, int h, int border, int n
 //   KeypointOrder (gpu_common.cuh) is V0's customKpComp. The host then copies the first
 //   min(n, max_keypoints) back, which is V0's top-K cut.
 void selectTopK(Keypoint* cand, int n, cudaStream_t stream) {
-    (void)cand;
-    (void)n;
-    (void)stream;
+    if (n <= 1) return;
+    thrust::sort(thrust::cuda::par.on(stream), cand, cand + n, KeypointOrder());
 }
 
 // =====================================================================================
