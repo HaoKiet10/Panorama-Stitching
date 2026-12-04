@@ -53,6 +53,13 @@
 //   Same formula and order as V0's toGray:  gray = R * .299f + G * .587f + B * .114f
 //   rgb is w * h * 3 bytes (RGB interleaved), gray is w * h floats.
 __global__ void rgbToGrayKernel(const uint8_t* rgb, float* gray, int w, int h) {
+    int x = blockDim.x * blockIdx.x + threadIdx.x;
+    int y = blockDim.y * blockIdx.y + threadIdx.y;
+
+    if (x < w && y < h) {
+        int index = y * w + x;
+        gray[index] = rgb[index * 3] * .299f + rgb[index * 3 + 1] * .587f + rgb[index * 3 + 2] * .114f; 
+    }
 }
 
 // TODO: horizontal pass of V0's gaussianBlur, one thread per pixel:
@@ -61,10 +68,32 @@ __global__ void rgbToGrayKernel(const uint8_t* rgb, float* gray, int w, int h) {
 //   k is the device copy of gaussianKernel(...), 2 * radius + 1 floats.
 //   Stage 2 reuses this kernel for the Harris window, so keep it generic.
 __global__ void blurRowsKernel(const float* in, float* out, int w, int h, const float* k, int radius) {
+    int x = blockDim.x * blockIdx.x + threadIdx.x;
+    int y = blockDim.y * blockIdx.y + threadIdx.y;
+
+    if (x >= w || y >= h) return;
+
+    int position = y * w + x;
+    out[y * w + x] = 0;
+    for (int i = -radius; i <= radius; i++) {
+        int index = y * w + clampInt(x + i, 0, w - 1);
+        out[position] += in[index] * k[i + radius];
+    }
 }
 
 // TODO: vertical pass, the same with clampInt(y + i, 0, h - 1).
 __global__ void blurColsKernel(const float* in, float* out, int w, int h, const float* k, int radius) {
+    int x = blockDim.x * blockIdx.x + threadIdx.x;
+    int y = blockDim.y * blockIdx.y + threadIdx.y;
+
+    if (x >= w || y >= h) return;
+
+    int position = y * w + x;
+    out[y * w + x] = 0;
+    for (int i = -radius; i <= radius; i++) {
+        int index = clampInt(y + i, 0, h - 1) * w + x;
+        out[position] += in[index] * k[i + radius];
+    }
 }
 
 // =====================================================================================
@@ -76,6 +105,28 @@ __global__ void blurColsKernel(const float* in, float* out, int w, int h, const 
 //   gx, gy from the 3x3 Sobel filters p.sobelX / p.sobelY with clamp-to-edge, summed in V0's
 //   order (i over rows, then j over columns); then ixx = gx * gx, iyy = gy * gy, ixy = gx * gy.
 __global__ void sobelProductsKernel(const float* img, int w, int h, Params p, float* ixx, float* iyy, float* ixy) {
+    int r = blockDim.y * blockIdx.y + threadIdx.y;
+    int c = blockDim.x * blockIdx.x + threadIdx.x;
+    if(r >= 0 && r < h && c >= 0 && c < w) {
+        float gx = 0.0f, gy = 0.0f;
+        for(int i = 0; i < 3; i++) {
+            for(int j = 0; j < 3; j++) {
+                int curRow = clampInt(r + i - 1, 0, h - 1);
+                int curCol = clampInt(c + j - 1, 0, w - 1);
+
+                int filterIdx = i * 3 + j;
+                int imgWindowIdx = curRow * w + curCol;
+
+                gx += img[imgWindowIdx] * p.sobelX[filterIdx];
+                gy += img[imgWindowIdx] * p.sobelY[filterIdx];
+            }
+        }
+        
+        int imgIdx = r * w + c;
+        ixx[imgIdx] = gx * gx;
+        ixy[imgIdx] = gx * gy;
+        iyy[imgIdx] = gy * gy;
+    }
 }
 
 // TODO (Đăng): last step of V0's harrisResponse, one thread per pixel:
@@ -84,6 +135,15 @@ __global__ void sobelProductsKernel(const float* img, int w, int h, Params p, fl
 //   blurRowsKernel / blurColsKernel on each of them, like V0's three gaussianBlur calls).
 __global__ void harrisResponseKernel(const float* sxx, const float* syy, const float* sxy, float* R, int w, int h,
                                      float k) {
+    int r = blockIdx.y * blockDim.y + threadIdx.y;
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if(r >= 0 && r < h && c >= 0 && c < w) {
+        int imgIdx = r * w + c;
+        float det = sxx[imgIdx] * syy[imgIdx] - sxy[imgIdx] * sxy[imgIdx];
+        float trace = sxx[imgIdx] + syy[imgIdx];
+
+        R[imgIdx] = det - k * trace * trace;
+    }
 }
 
 // TODO (Bình): step 1 of V0's selectKeypoints, one thread per pixel:
@@ -94,6 +154,30 @@ __global__ void harrisResponseKernel(const float* sxx, const float* syy, const f
 //   The atomic makes the order of cand random; selectTopK's sort makes it deterministic.
 __global__ void nmsCompactKernel(const float* R, int w, int h, int border, int nmsRadius, Keypoint* cand,
                                  int capacity, int* count) {
+    int r = blockIdx.y * blockDim.y + threadIdx.y;
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= h || c >= w) return;
+    if (r < border || r >= h - border || c < border || c >= w - border) return;
+
+    int idx = r * w + c;
+    float curR = R[idx];
+    if (!(curR > 0.0f)) return;
+
+    for (int dr = -nmsRadius; dr <= nmsRadius; dr++) {
+        int nr = clampInt(r + dr, 0, h - 1);
+        for (int dc = -nmsRadius; dc <= nmsRadius; dc++) {
+            if (dr == 0 && dc == 0) continue;
+            int nc = clampInt(c + dc, 0, w - 1);
+            int nbIdx = nr * w + nc;
+            float nbR = R[nbIdx];
+            if (curR < nbR || (curR == nbR && nbIdx < idx)) return;
+        }
+    }
+
+    int slot = atomicAdd(count, 1);
+    if (slot < capacity) {
+        cand[slot] = {c, r, curR, 0.0f};
+    }
 }
 
 // TODO (Bình): sort the n candidates on the device, strongest first, in V0's order, on the
@@ -102,9 +186,8 @@ __global__ void nmsCompactKernel(const float* R, int w, int h, int border, int n
 //   KeypointOrder (gpu_common.cuh) is V0's customKpComp. The host then copies the first
 //   min(n, max_keypoints) back, which is V0's top-K cut.
 void selectTopK(Keypoint* cand, int n, cudaStream_t stream) {
-    (void)cand;
-    (void)n;
-    (void)stream;
+    if (n <= 1) return;
+    thrust::sort(thrust::cuda::par.on(stream), cand, cand + n, KeypointOrder());
 }
 
 // =====================================================================================
@@ -119,6 +202,78 @@ void selectTopK(Keypoint* cand, int n, cudaStream_t stream) {
 //   starts black, so pixels covered by neither image can simply return.
 __global__ void warpBlendKernel(const uint8_t* A, int wA, int hA, const uint8_t* B, int wB, int hB, Mat3f Hi, int ox,
                                 int oy, uint8_t* out, int outW, int outH) {
+    int r = blockIdx.y * blockDim.y + threadIdx.y;
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if(r >= 0 && r < outH && c >= 0 && c < outW) {
+        // find corresponding location of this pix on A
+        int py = r + oy, px = c + ox;
+
+        // find corresponding loc of this pix on B
+        float qx, qy;
+        applyHf(Hi.m, float(px), float(py), qx, qy);
+
+        // get weights of A and B
+        float weightA = 0.0f;
+        uint8_t colorA[3] = {0, 0, 0};
+        if (px >= 0 && px < wA && py >= 0 && py < hA) {
+            int idxA = (py * wA + px) * 3;
+            colorA[0] = A[idxA];
+            colorA[1] = A[idxA + 1];
+            colorA[2] = A[idxA + 2];
+
+            weightA = edgeDistance(float(px), float(py), float(wA), float(hA));
+        }
+        
+        float weightB = 0.0f;
+        float colorB[3] = {0.0f, 0.0f, 0.0f};
+        if (qx >= 0 && qx < wB && qy >= 0 && qy < hB) {
+            weightB = edgeDistance(qx, qy, float(wB), float(hB));
+
+            // bilinear interpolation to find non-int pixel location's color.
+            int x0 = (int)floorf(qx);
+            int y0 = (int)floorf(qy);
+            int x1 = x0 + 1;
+            int y1 = y0 + 1;
+            
+            float dx = qx - float(x0), dy = qy - float(y0);
+            x0 = clampInt(x0, 0, wB - 1);
+            x1 = clampInt(x1, 0, wB - 1);
+            y0 = clampInt(y0, 0, hB - 1);
+            y1 = clampInt(y1, 0, hB - 1);
+
+            for(int ch = 0; ch < 3; ch++) {
+                float p00 = B[(y0 * wB + x0) * 3 + ch];
+                float p01 = B[(y0 * wB + x1) * 3 + ch];
+                float p10 = B[(y1 * wB + x0) * 3 + ch];
+                float p11 = B[(y1 * wB + x1) * 3 + ch];
+
+                colorB[ch] = (1 - dy) * ((1 - dx) * p00 + dx * p01) + dy * ((1 - dx) * p10 + dx * p11);
+            }
+        }
+
+        // blend A and B colors
+        int outIdx = (r * outW + c) * 3;
+        // case: in both images
+        if(weightA > 0.0f && weightB > 0.0f) {
+            float sumW = weightA + weightB;
+            for(int ch = 0; ch < 3; ch++) {
+                float blended = (weightA * colorA[ch] + weightB * colorB[ch]) / sumW;
+                out[outIdx + ch] = (uint8_t)clampInt(roundToInt(blended), 0, 255);
+            }
+        }
+        // case: in A only
+        else if(weightA > 0.0f) {
+            for(int ch = 0; ch < 3; ch++) {
+                out[outIdx + ch] = colorA[ch];
+            }
+        }
+        // case: in B only
+        else if(weightB > 0.0f) {
+            for(int ch = 0; ch < 3; ch++) {
+                out[outIdx + ch] = (uint8_t)clampInt(roundToInt(colorB[ch]), 0, 255);
+            }
+        }
+    }
 }
 
 // =====================================================================================
@@ -240,8 +395,6 @@ void runV1(const ImageU8& A, const ImageU8& B, const Params& p, Result& result, 
     computeCanvas(A.width, A.height, B.width, B.height, result.H, ox, oy, outW, outH);
     double Hi[9];
     const bool invertible = invertH(result.H, Hi);
-    Mat3f Hif;
-    for (int k = 0; k < 9; k++) Hif.m[k] = (float)Hi[k];  // float, like V0's warpAndBlend
 
     const size_t outBytes = (size_t)outW * outH * 3;
     uint8_t* d_out;
@@ -249,6 +402,8 @@ void runV1(const ImageU8& A, const ImageU8& B, const Params& p, Result& result, 
     timer.Start();
     CHECK(cudaMemset(d_out, 0, outBytes));  // black where neither image covers the canvas
     if (invertible) {
+        Mat3f Hif;
+        for (int k = 0; k < 9; k++) Hif.m[k] = (float)Hi[k];  // float, like V0's warpAndBlend
         warpBlendKernel<<<gridFor(outW, outH), BLOCK>>>(d_rgb[0], A.width, A.height, d_rgb[1], B.width, B.height, Hif,
                                                          ox, oy, d_out, outW, outH);
         CHECK(cudaGetLastError());
