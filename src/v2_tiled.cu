@@ -49,11 +49,50 @@ __constant__ float c_K[2][MAX_TAPS];
 //        out(x, y) = sum over i = -radius..radius of c_K[kIdx][i + radius] * tile(tx + radius + i, ty)
 //      summed in the same order as V1/V0.
 __global__ void blurRowsTiledKernel(const float* in, float* out, int w, int h, int kIdx, int radius) {
+    extern __shared__ float tile[];
+    int tx = threadIdx.x, ty = threadIdx.y;
+    int x = blockIdx.x * blockDim.x + tx;
+    int y = blockIdx.y * blockDim.y + ty;
+    int TileWidth = blockDim.x + 2 * radius;           // tile row width, halo included
+
+    if (y < h) {
+        for (int j = tx; j < TileWidth; j += blockDim.x){
+            int idx = y * w + clampInt(blockIdx.x * blockDim.x - radius + j, 0, w - 1);
+            tile[ty * TileWidth + j] = in[idx];
+        }
+    }
+    __syncthreads();
+
+    if (x >= w || y >= h) return;
+    float sum = 0;
+    for (int i = -radius; i <= radius; i++)
+        sum += c_K[kIdx][i + radius] * tile[ty * TileWidth + tx + radius + i];
+    out[y * w + x] = sum;
 }
 
 // TODO: vertical pass, the same with a (blockDim.x) x (blockDim.y + 2 * radius) tile and
 //   the halo above and below the block (clampInt on the row).
 __global__ void blurColsTiledKernel(const float* in, float* out, int w, int h, int kIdx, int radius) {
+    extern __shared__ float tile[];
+    int tx = threadIdx.x, ty = threadIdx.y;
+    int x = blockIdx.x * blockDim.x + tx;
+    int y = blockIdx.y * blockDim.y + ty;
+    int TileHeight = blockDim.y + 2 * radius;           // tile height, halo included
+    int TileWidth = blockDim.x;
+
+    if (x < w) {
+        for (int j = ty; j < TileHeight; j += blockDim.y){
+            int idx = clampInt(blockIdx.y * blockDim.y - radius + j, 0, h - 1) * w + x;
+            tile[j * TileWidth + tx] = in[idx];
+        }
+    }
+    __syncthreads();
+
+    if (x >= w || y >= h) return;
+    float sum = 0;
+    for (int i = -radius; i <= radius; i++)
+        sum += c_K[kIdx][i + radius] * tile[(ty + radius + i) * TileWidth + tx];
+    out[y * w + x] = sum;
 }
 
 // =====================================================================================
