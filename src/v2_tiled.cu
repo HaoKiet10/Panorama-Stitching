@@ -66,10 +66,61 @@ __global__ void blurColsTiledKernel(const float* in, float* out, int w, int h, i
 //   Then the same 3x3 sums as V1 (p.sobelX / p.sobelY, rows then columns) read from the
 //   tile, and ixx = gx * gx, iyy = gy * gy, ixy = gx * gy.
 __global__ void sobelProductsTiledKernel(const float* img, int w, int h, Params p, float* ixx, float* iyy, float* ixy) {
+    // load tile with halo into memory
+    // thread (ty, tx) load corresponding coords (if that coord is in the tile):
+    // (bRow + ty, bCol + tx), (bRow + by + ty, bCol + tx),
+    // (bRow + ty, bCol + bx + tx), (bRow + by + ty, bCol + bx + tx); 
+    int tx = threadIdx.x;
+    int ty = threadIdx.y;
+    int bx = blockDim.x;
+    int by = blockDim.y;
+    int radius = 1;
+    
+    int tileW = bx + 2;
+    int tileH = by + 2;
+    extern __shared__ float s_img[];
+
+    int blockRow = by * blockIdx.y;
+    int blockCol = bx * blockIdx.x;
+
+    for(int ofsR = ty; ofsR < tileH; ofsR += by) {
+        int imgR = clampInt(blockRow + ofsR - radius, 0, h - 1);
+        for(int ofsC = tx; ofsC < tileW; ofsC += bx) {
+            int imgC = clampInt(blockCol + ofsC - radius, 0, w - 1);
+            s_img[ofsR * tileW + ofsC] = img[imgR * w + imgC];
+        }
+    }
+    // syncthreads to wait all SMEM writes to complete
+    __syncthreads();
+
+    // check if this thread is out of bounds
+    int row = blockRow + ty;
+    int col = blockCol + tx;
+    if(row >= h || col >= w) return; 
+
+    // calculate with the SMEM tile
+    float gx = 0.0f, gy = 0.0f;
+    for(int fr = 0; fr < 3; fr++) {
+        for(int fc = 0; fc < 3; fc++) {
+            int filterIdx = fr * 3 + fc;
+            int tileIdx = (ty + fr) * tileW + (tx + fc);
+
+            float weightX = p.sobelX[filterIdx];
+            float weightY = p.sobelY[filterIdx];
+            
+            gx += s_img[tileIdx] * weightX;
+            gy += s_img[tileIdx] * weightY; 
+        }
+    }
+    // output
+    int outIdx = row * w + col;
+    ixx[outIdx] = gx * gx;
+    ixy[outIdx] = gx * gy;
+    iyy[outIdx] = gy * gy;
 }
 
 // =====================================================================================
-// Host code (provided)
+// Host code
 // =====================================================================================
 
 // Copies the stage 1 blur weights to c_K[0] and the Harris window weights to c_K[1].

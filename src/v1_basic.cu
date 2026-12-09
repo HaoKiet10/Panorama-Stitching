@@ -277,7 +277,7 @@ __global__ void warpBlendKernel(const uint8_t* A, int wA, int hA, const uint8_t*
 }
 
 // =====================================================================================
-// Host code (provided)
+// Host code
 // =====================================================================================
 
 // Separable blur on the device: in -> tmp (rows) -> out (columns). Used by stages 1 and 2.
