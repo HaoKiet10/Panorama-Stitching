@@ -583,7 +583,7 @@ static int countInliers(const double H[9], const std::vector<double>& src, const
 //   4. If the best count is < 4, return 0 (H stays the identity).
 //   5. Refit: fitHomography on ALL inliers of the best H (least squares). Keep the refit if
 //      it succeeds and has at least as many inliers. Return the final inlier count.
-int estimateHomography(const std::vector<Keypoint>& kA, const std::vector<Keypoint>& kB, const std::vector<Match>& matches, const Params& p, double H[9]) {
+int estimateHomography(const std::vector<Keypoint>& kA, const std::vector<Keypoint>& kB, const std::vector<Match>& matches, const Params& p, double H[9], int wB, int hB) {
     std::vector<double> src, dst;
     src.resize(matches.size() * 2);
     dst.resize(matches.size() * 2);
@@ -613,6 +613,9 @@ int estimateHomography(const std::vector<Keypoint>& kA, const std::vector<Keypoi
         }
         if (!fitHomography(src4, dst4, 4, hc)) continue;
 
+        // check if homography is geometrically sound
+        if (!hasPositiveDenomOnB(hc, wB, hB)) continue;
+
         int c = countInliers(hc, src, dst, p.ransac_thresh, nullptr);
         if (c > bestInliers) {
             bestInliers = c;
@@ -639,6 +642,12 @@ int estimateHomography(const std::vector<Keypoint>& kA, const std::vector<Keypoi
         std::copy(hBest, hBest + 9, H);
         return bestInliers;
     }
+    // check if the new hr is geometrically sound
+    if (!hasPositiveDenomOnB(hr, wB, hB)) {
+        std::copy(hBest, hBest + 9, H);
+        return bestInliers;
+    }
+
     int allInliers = countInliers(hr, src, dst, p.ransac_thresh, nullptr);
     if (allInliers >= bestInliers) {
         std::copy(hr, hr + 9, H);
@@ -867,7 +876,7 @@ void runV0(const ImageU8& A, const ImageU8& B, const Params& p, Result& result, 
 
     // ---- stage 5: H maps B -> A
     t0 = Clock::now();
-    result.num_inliers = estimateHomography(kps[0], kps[1], matches, p, result.H);
+    result.num_inliers = estimateHomography(kps[0], kps[1], matches, p, result.H, B.width, B.height);
     t.stage_ms[ST_HOMOGRAPHY] = msSince(t0);
 
     // ---- stage 6

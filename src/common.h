@@ -129,7 +129,7 @@ struct Params {
     bool cross_check = true;     // also require that the two keypoints pick each other
 
     // ---- 5. homography
-    int ransac_iters = 1000;     // number of 4-point hypotheses
+    int ransac_iters = 10000;     // number of 4-point hypotheses
     float ransac_thresh = 3.0f;  // a match is an inlier if reprojection error < this (px)
     uint32_t ransac_seed = 2026; // seed of the RANSAC samples
 };
@@ -289,6 +289,29 @@ inline void applyH(const double H[9], double x, double y, double& ox, double& oy
     double w = H[6] * x + H[7] * y + H[8];
     ox = (H[0] * x + H[1] * y + H[2]) / w;
     oy = (H[3] * x + H[4] * y + H[5]) / w;
+}
+
+// Check if a homography is valid geometrically
+// One fitted H might still allow the denominator used in applyH above to cross 0 somewhere 
+// on B's image plane (w uses x,y coordinates of B). In that case, some pixels on B would
+// be warped to near-infinity coordinates, destroying the panorama.
+// Responsible: Tôn Thất Minh Đăng
+inline bool hasPositiveDenomOnB(const double H[9], int wB, int hB) {
+    // because w is affine (ax + by + c), value changes linearly on B.
+    // the value of w on any point on B can be computed through a 
+    // linear combination of w' at the four corners of B,
+    // so the value of w will run between the largest and smallest of those 4.
+    // As w = 1 at (0, 0), we check other corners to see if they are all positive,
+    // if not, then w does cross 0 somewhere on B and that H is rejected. 
+    const double d00 = H[8];
+    const double d10 = H[6] * wB + H[8];
+    const double d01 = H[7] * hB + H[8];
+    const double d11 = H[6] * wB + H[7] * hB + H[8];
+
+    for (double d : {d00, d10, d01, d11}) {
+        if (!std::isfinite(d) || d <= 0.0) return false;
+    }
+    return true;
 }
 
 // Inverts a 3x3 matrix with the adjugate formula (inverse = adjugate / determinant).

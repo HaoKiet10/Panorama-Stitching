@@ -27,7 +27,7 @@ void matchDescriptors(const std::vector<Descriptor>& dA, const std::vector<Descr
 
 // Stage 5: RANSAC + normalized DLT. Writes H (B -> A), returns the inlier count (0 = none).
 int estimateHomography(const std::vector<Keypoint>& kA, const std::vector<Keypoint>& kB,
-                       const std::vector<Match>& matches, const Params& p, double H[9]);
+                       const std::vector<Match>& matches, const Params& p, double H[9], int wB, int hB);
 
 // Stage 6, host part: the panorama canvas. Its top-left corner in A's frame is (ox, oy) and
 // its size is width x height. GPU versions call this on the host so their canvas is

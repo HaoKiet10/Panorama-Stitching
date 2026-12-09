@@ -277,7 +277,7 @@ void runV2(const ImageU8& A, const ImageU8& B, const Params& p, Result& result, 
     t.stage_ms[ST_MATCH] = msSince(t0);
 
     t0 = Clock::now();
-    result.num_inliers = estimateHomography(kps[0], kps[1], matches, p, result.H);
+    result.num_inliers = estimateHomography(kps[0], kps[1], matches, p, result.H, B.width, B.height);
     t.stage_ms[ST_HOMOGRAPHY] = msSince(t0);
 
     // ---- stage 6 on the GPU: unchanged from V1
