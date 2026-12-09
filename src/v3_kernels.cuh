@@ -1,13 +1,13 @@
 // =====================================================================================
 // v3_kernels.cuh - V3's texture warp and its host helpers, declared so the later versions
 //                  can reuse them. The definitions are in v3_texture.cu.
-// Author: Tôn Thất Minh Đăng
+// Author: Phan Thanh Bình
 // =====================================================================================
 #pragma once
 
 #include "gpu_common.cuh"
 
-// Stage 6 with B in a texture and H^-1 in V3's constant memory (owner: Tôn Thất Minh Đăng).
+// Stage 6 with B in a texture and H^-1 in V3's constant memory (owner: Phan Thanh Bình).
 __global__ void warpBlendTexKernel(const uint8_t* A, int wA, int hA, cudaTextureObject_t texB, int wB, int hB,
                                    int ox, int oy, uint8_t* out, int outW, int outH);
 

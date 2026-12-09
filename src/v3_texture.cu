@@ -1,7 +1,7 @@
 // =====================================================================================
 // v3_texture.cu - V3 = V2 + stage 6 samples image B through texture memory (hardware
 //                 bilinear filtering), with the inverse homography in constant memory.
-// Author: Tôn Thất Minh Đăng (warpBlendTexKernel)
+// Author: Phan Thanh Bình (warpBlendTexKernel)
 // Host code drafted with an AI assistant (Claude) and reviewed by the team; see the AI
 // declaration in the notebook.
 // =====================================================================================
@@ -34,7 +34,7 @@ __constant__ float c_Hi[9];
 
 // =====================================================================================
 // Stage 6 - warp + blend with a texture
-// Owner: Tôn Thất Minh Đăng
+// Owner: Phan Thanh Bình       
 // =====================================================================================
 
 // TODO: V1's warpBlendKernel with two changes, one thread per output pixel (c, r):
@@ -48,6 +48,52 @@ __constant__ float c_Hi[9];
 //   B) and the rounding are the same as V1. out starts black.
 __global__ void warpBlendTexKernel(const uint8_t* A, int wA, int hA, cudaTextureObject_t texB, int wB, int hB,
                                    int ox, int oy, uint8_t* out, int outW, int outH) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    int r = blockIdx.y * blockDim.y + threadIdx.y;
+    if (c >= outW || r >= outH) return;
+
+    int px = c + ox;
+    int py = r + oy;
+
+    float qx, qy;
+    applyHf(c_Hi, (float)px, (float)py, qx, qy);
+
+    float weightA = 0.0f;
+    uint8_t colorA[3] = {0, 0, 0};
+    if (px >= 0 && px < wA && py >= 0 && py < hA) {
+        size_t idxA = ((size_t)py * wA + px) * 3;
+        colorA[0] = A[idxA];
+        colorA[1] = A[idxA + 1];
+        colorA[2] = A[idxA + 2];
+        weightA = edgeDistance((float)px, (float)py, (float)wA, (float)hA);
+    }
+
+    float weightB = 0.0f;
+    float colorB[3] = {0.0f, 0.0f, 0.0f};
+    if (qx >= 0.0f && qx < (float)wB && qy >= 0.0f && qy < (float)hB) {
+        float4 v = tex2D<float4>(texB, qx + 0.5f, qy + 0.5f);
+        colorB[0] = v.x * 255.0f;
+        colorB[1] = v.y * 255.0f;
+        colorB[2] = v.z * 255.0f;
+        weightB = edgeDistance(qx, qy, (float)wB, (float)hB);
+    }
+
+    size_t outIdx = ((size_t)r * outW + c) * 3;
+    if (weightA > 0.0f && weightB > 0.0f) {
+        float sumW = weightA + weightB;
+        for (int ch = 0; ch < 3; ch++) {
+            float blended = (weightA * (float)colorA[ch] + weightB * colorB[ch]) / sumW;
+            out[outIdx + ch] = (uint8_t)clampInt(roundToInt(blended), 0, 255);
+        }
+    } else if (weightA > 0.0f) {
+        out[outIdx + 0] = colorA[0];
+        out[outIdx + 1] = colorA[1];
+        out[outIdx + 2] = colorA[2];
+    } else if (weightB > 0.0f) {
+        for (int ch = 0; ch < 3; ch++) {
+            out[outIdx + ch] = (uint8_t)clampInt(roundToInt(colorB[ch]), 0, 255);
+        }
+    }
 }
 
 // =====================================================================================
