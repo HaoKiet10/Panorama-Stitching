@@ -181,7 +181,7 @@ __global__ void nmsCompactKernel(const float* R, int w, int h, int border, int n
 }
 
 // TODO (Bình): sort the n candidates on the device, strongest first, in V0's order, on the
-//   given stream (V1 uses the default stream 0; V4 runs A and B on two streams):
+//   given stream (V1 uses the default stream 0):
 //   thrust::sort(thrust::cuda::par.on(stream), cand, cand + n, KeypointOrder());
 //   KeypointOrder (gpu_common.cuh) is V0's customKpComp. The host then copies the first
 //   min(n, max_keypoints) back, which is V0's top-K cut.
