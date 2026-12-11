@@ -18,9 +18,7 @@
 // Reused from V1:   rgbToGrayKernel, harrisResponseKernel, nmsCompactKernel, selectTopK,
 //                   warpBlendKernel (v1_kernels.cuh)
 //
-// What is done and what is left:
-//   * DONE  the host code (same as V1 except the launches below and the constant memory).
-//   * TODO  the bodies of the 3 tiled kernels. Until they are written V2 finds no keypoints.
+// The host code is the same as V1's except the launches below and the constant memory.
 // The results must be identical to V1's: tiling changes where the data is read from, not
 // the arithmetic (same weights, same clamping, same summation order).
 #include "gpu_common.cuh"
@@ -37,7 +35,7 @@ __constant__ float c_K[2][MAX_TAPS];
 // Owner: Quách Châu Hạo Kiệt
 // =====================================================================================
 
-// TODO: horizontal pass with a shared-memory tile. Block = BLOCK (32 x 8) threads.
+// Horizontal pass with a shared-memory tile. Block = BLOCK (32 x 8) threads.
 //   extern __shared__ float tile[];   // (blockDim.x + 2 * radius) * blockDim.y floats
 //   1. Load: the block covers columns x0 .. x0 + blockDim.x - 1 of its rows; the tile row
 //      also needs `radius` pixels on each side. Each thread loads its own pixel and the
@@ -70,7 +68,7 @@ __global__ void blurRowsTiledKernel(const float* in, float* out, int w, int h, i
     out[y * w + x] = sum;
 }
 
-// TODO: vertical pass, the same with a (blockDim.x) x (blockDim.y + 2 * radius) tile and
+// Vertical pass, the same with a (blockDim.x) x (blockDim.y + 2 * radius) tile and
 //   the halo above and below the block (clampInt on the row).
 __global__ void blurColsTiledKernel(const float* in, float* out, int w, int h, int kIdx, int radius) {
     extern __shared__ float tile[];
@@ -100,7 +98,7 @@ __global__ void blurColsTiledKernel(const float* in, float* out, int w, int h, i
 // Owner: Tôn Thất Minh Đăng
 // =====================================================================================
 
-// TODO: V1's sobelProductsKernel with a (blockDim.x + 2) x (blockDim.y + 2) shared tile
+// V1's sobelProductsKernel with a (blockDim.x + 2) x (blockDim.y + 2) shared tile
 //   (a 1-pixel halo on every side, clamp-to-edge when loading, including the 4 corners).
 //   Then the same 3x3 sums as V1 (p.sobelX / p.sobelY, rows then columns) read from the
 //   tile, and ixx = gx * gx, iyy = gy * gy, ixy = gx * gy.

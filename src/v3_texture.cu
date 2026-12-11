@@ -20,13 +20,11 @@
 // some panorama pixels differ from V0 by 1-2 grey levels. H and the keypoints are not
 // affected (stage 6 is last). Compare the panoramas with a tolerance, not exactly.
 //
-// What is done and what is left:
-//   * DONE  the host code, including the RGBA copy of B, the CUDA array and the texture.
-//   * TODO  the body of warpBlendTexKernel. Until it is written the panorama is black.
+// The host code builds the RGBA copy of B, the CUDA array and the texture (makeTexture).
 #include "gpu_common.cuh"
 #include "v1_kernels.cuh"
 #include "v2_kernels.cuh"
-#include "v3_kernels.cuh"   // declarations of this file's kernel and helpers, reused by V4+
+#include "v3_kernels.cuh"   // declarations of this file's kernel and helpers
 
 // H^-1 (A's frame -> B's frame) as floats, like V0's warpAndBlend. Constant memory belongs
 // to this file, so other versions fill it with uploadInverseH.
@@ -37,7 +35,7 @@ __constant__ float c_Hi[9];
 // Owner: Phan Thanh Bình       
 // =====================================================================================
 
-// TODO: V1's warpBlendKernel with two changes, one thread per output pixel (c, r):
+// V1's warpBlendKernel with two changes, one thread per output pixel (c, r):
 //   1. Hi comes from constant memory:  applyHf(c_Hi, px, py, qx, qy)
 //   2. B's colour comes from the texture instead of 4 global reads:
 //        float4 v = tex2D<float4>(texB, qx + 0.5f, qy + 0.5f);   // texel centres are at +0.5

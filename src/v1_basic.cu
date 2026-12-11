@@ -19,12 +19,9 @@
 //                                   v
 //                 [GPU] 6 warp + blend --D2H--> panorama
 //
-// What is done and what is left:
-//   * DONE  the host code: device buffers, copies, the order of the kernels, timing, the
-//           CPU stages, the canvas. Read runV1 at the bottom first.
-//   * TODO  the bodies of the 7 kernels and selectTopK (each has its owner and the V0
-//           function it must reproduce). Until they are written V1 runs, finds no
-//           keypoints and saves a black panorama of A's size.
+// Structure: runV1 at the bottom holds the host code (device buffers, copies, the order of
+// the kernels, timing, the CPU stages, the canvas); each kernel above names the V0 function
+// it reproduces.
 //
 // Matching V0: every kernel should compute exactly what the V0 function computes, in the
 // same order (same weights, same clamping, same loop order for sums, same tie rules), so
@@ -49,7 +46,7 @@
 // Owner: Quách Châu Hạo Kiệt
 // =====================================================================================
 
-// TODO: one thread per pixel (x, y); threads outside the image return.
+// One thread per pixel (x, y); threads outside the image return.
 //   Same formula and order as V0's toGray:  gray = R * .299f + G * .587f + B * .114f
 //   rgb is w * h * 3 bytes (RGB interleaved), gray is w * h floats.
 __global__ void rgbToGrayKernel(const uint8_t* rgb, float* gray, int w, int h) {
@@ -62,7 +59,7 @@ __global__ void rgbToGrayKernel(const uint8_t* rgb, float* gray, int w, int h) {
     }
 }
 
-// TODO: horizontal pass of V0's gaussianBlur, one thread per pixel:
+// Horizontal pass of V0's gaussianBlur, one thread per pixel:
 //   out(x, y) = sum over i = -radius..radius of k[i + radius] * in(clampInt(x + i, 0, w - 1), y)
 //   Sum in the same order as V0 (i from -radius up) into a local float.
 //   k is the device copy of gaussianKernel(...), 2 * radius + 1 floats.
@@ -81,7 +78,7 @@ __global__ void blurRowsKernel(const float* in, float* out, int w, int h, const 
     }
 }
 
-// TODO: vertical pass, the same with clampInt(y + i, 0, h - 1).
+// Vertical pass, the same with clampInt(y + i, 0, h - 1).
 __global__ void blurColsKernel(const float* in, float* out, int w, int h, const float* k, int radius) {
     int x = blockDim.x * blockIdx.x + threadIdx.x;
     int y = blockDim.y * blockIdx.y + threadIdx.y;
@@ -101,7 +98,7 @@ __global__ void blurColsKernel(const float* in, float* out, int w, int h, const 
 // Owners: Tôn Thất Minh Đăng (Sobel, response), Phan Thanh Bình (NMS, top-K)
 // =====================================================================================
 
-// TODO (Đăng): step 1 of V0's harrisResponse, one thread per pixel:
+// Step 1 of V0's harrisResponse, one thread per pixel:
 //   gx, gy from the 3x3 Sobel filters p.sobelX / p.sobelY with clamp-to-edge, summed in V0's
 //   order (i over rows, then j over columns); then ixx = gx * gx, iyy = gy * gy, ixy = gx * gy.
 __global__ void sobelProductsKernel(const float* img, int w, int h, Params p, float* ixx, float* iyy, float* ixy) {
@@ -129,7 +126,7 @@ __global__ void sobelProductsKernel(const float* img, int w, int h, Params p, fl
     }
 }
 
-// TODO (Đăng): last step of V0's harrisResponse, one thread per pixel:
+// Last step of V0's harrisResponse, one thread per pixel:
 //   R = (sxx * syy - sxy * sxy) - k * (sxx + syy)^2       (same expression order as V0)
 //   sxx, syy, sxy are the gradient products after the Gaussian window (the host runs
 //   blurRowsKernel / blurColsKernel on each of them, like V0's three gaussianBlur calls).
@@ -146,7 +143,7 @@ __global__ void harrisResponseKernel(const float* sxx, const float* syy, const f
     }
 }
 
-// TODO (Bình): step 1 of V0's selectKeypoints, one thread per pixel:
+// Step 1 of V0's selectKeypoints, one thread per pixel:
 //   - skip pixels closer than border to any edge, and R <= 0
 //   - keep the pixel only if it is the maximum of its (2 * nmsRadius + 1)^2 neighbourhood,
 //     with V0's tie rule (an equal neighbour wins if its index y * w + x is smaller)
@@ -180,7 +177,7 @@ __global__ void nmsCompactKernel(const float* R, int w, int h, int border, int n
     }
 }
 
-// TODO (Bình): sort the n candidates on the device, strongest first, in V0's order, on the
+// Sort the n candidates on the device, strongest first, in V0's order, on the
 //   given stream (V1 uses the default stream 0):
 //   thrust::sort(thrust::cuda::par.on(stream), cand, cand + n, KeypointOrder());
 //   KeypointOrder (gpu_common.cuh) is V0's customKpComp. The host then copies the first
@@ -195,7 +192,7 @@ void selectTopK(Keypoint* cand, int n, cudaStream_t stream) {
 // Owner: Tôn Thất Minh Đăng
 // =====================================================================================
 
-// TODO (Đăng): the per-pixel loop of V0's warpAndBlend, one thread per output pixel (c, r):
+// The per-pixel loop of V0's warpAndBlend, one thread per output pixel (c, r):
 //   (px, py) = (c + ox, r + oy) in A's frame; (qx, qy) = applyHf(Hi.m, px, py) in B's frame;
 //   colour from A (if inside), bilinear colour from B (if inside), edgeDistance weights,
 //   the same three cases as V0 (both, only A, only B). out is outW * outH * 3 bytes and

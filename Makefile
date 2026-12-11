@@ -1,5 +1,5 @@
 # Build the stitcher on Linux / Google Colab.
-# Authors: <Member A>, <Member B>, <Member C>
+# Authors: Quách Châu Hạo Kiệt, Phan Thanh Bình, Tôn Thất Minh Đăng
 #
 #   make                       build ./stitch for the GPU in this machine
 #   make ARCH=-arch=sm_75      build for a specific GPU (sm_75 = Colab's T4) if

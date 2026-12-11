@@ -1,7 +1,7 @@
 @echo off
 rem ====================================================================================
 rem build.bat - build the stitcher on Windows (produces stitch.exe next to this file).
-rem Authors: <Member A>, <Member B>, <Member C>
+rem Authors: Quách Châu Hạo Kiệt, Phan Thanh Bình, Tôn Thất Minh Đăng
 rem
 rem Needs: the CUDA Toolkit (nvcc on PATH) and Visual Studio C++ Build Tools, because nvcc
 rem uses Microsoft's cl.exe as the host compiler on Windows.

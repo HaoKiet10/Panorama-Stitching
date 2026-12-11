@@ -1,6 +1,6 @@
 // =====================================================================================
 // stb_impl.cpp - compiles the stb image loader and writer once for the whole program.
-// Authors: <Member A>, <Member B>, <Member C>
+// Authors: Quách Châu Hạo Kiệt, Phan Thanh Bình, Tôn Thất Minh Đăng
 // Uses stb_image.h v2.30 and stb_image_write.h v1.16 by Sean Barrett (public domain),
 // https://github.com/nothings/stb
 // =====================================================================================

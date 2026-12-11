@@ -12,15 +12,9 @@
 // HOW THIS FILE IS ORGANISED
 //   - helpers (provided):        timing, popcount, 3x3 multiply, 8x8 solver
 //                                (clampInt and roundToInt are in common.h)
-//   - stage functions (TODO):    one or more per stage, each with a comment describing the
+//   - stage functions:          one or more per stage, each with a comment describing the
 //                                inputs, outputs and the algorithm step by step
 //   - runV0 (provided):         calls the stages in order and times each one
-//
-// Every TODO function is empty (functions that return a value only have a bare `return`, so
-// the file compiles). Until stage 6 is written the panorama is empty and saving it fails;
-// that is expected. Fill the stages in order and check the printed counts as you go:
-//   after stage 2: "keypoints A 2000, B 2000"        after stage 4: a few hundred matches
-//   after stage 5: most matches are inliers, H looks like a shift of ~60% of the width
 //
 // If you adapt code from anywhere (papers, tutorials, open source), cite it right above the
 // function AND in the notebook's References section.
@@ -91,7 +85,7 @@ static bool solve8(double M[8][8], double v[8], double h[8]) {
 // Owner: Quách Châu Hạo Kiệt
 // =====================================================================================
 
-// TODO: convert an RGB image to grayscale.
+// Convert an RGB image to grayscale.
 //   in   RGB image, 3 bytes per pixel
 //   out  float image of the same size
 //   For every pixel: gray = 0.299 R + 0.587 G + 0.114 B   (values stay in 0..255)
@@ -109,7 +103,7 @@ static void toGray(const ImageU8& in, ImageF& out) {
     }
 }
 
-// TODO: build a normalized 1-D Gaussian kernel.
+// Build a normalized 1-D Gaussian kernel.
 //   returns 2 * radius + 1 weights; weight i (i = -radius..radius) is proportional to
 //   exp(-i^2 / (2 sigma^2)). Divide by the sum so the weights add up to 1
 //   (otherwise the blur changes the image brightness).
@@ -128,7 +122,7 @@ std::vector<float> gaussianKernel(float sigma, int radius) {
     return k;
 }
 
-// TODO: separable Gaussian blur.
+// Separable Gaussian blur.
 //   in, out  float images of the same size;  k  the kernel from gaussianKernel
 //   1. horizontal pass into a temporary image:  tmp(x, y) = sum_i k[i] * in(x + i, y)
 //   2. vertical pass into out:                  out(x, y) = sum_i k[i] * tmp(x, y + i)
@@ -166,7 +160,7 @@ static void gaussianBlur(const ImageF& in, ImageF& out, const std::vector<float>
 // owner: Tôn Thất Minh Đăng
 // =====================================================================================
 
-// TODO: Harris corner response for every pixel.
+// Harris corner response for every pixel.
 //   img  the blurred grayscale image;  R  output, one float per pixel (resize it to w * h)
 //   1. Sobel gradients at every pixel (clamp-to-edge):
 //        gx = [I(x+1,y-1) + 2 I(x+1,y) + I(x+1,y+1)] - [I(x-1,y-1) + 2 I(x-1,y) + I(x-1,y+1)]
@@ -243,7 +237,7 @@ static void harrisResponse(const ImageF& img, const Params& p, std::vector<float
     }
 }
 
-// TODO: non-max suppression + top-K.
+// Non-max suppression + top-K.
 //   R  Harris response (w x h);  kps  output keypoints, strongest first
 //   1. For every pixel at least p.border away from all four edges with R > 0:
 //      keep it only if it is the maximum of its (2 * p.nms_radius + 1)^2 neighbourhood.
@@ -307,7 +301,7 @@ static void selectKeypoints(const std::vector<float>& R, int w, int h, const Par
 // Owner: Phan Thanh Bình
 // =====================================================================================
 
-// TODO: ORB orientation of the keypoint at (cx, cy).
+// ORB orientation of the keypoint at (cx, cy).
 //   Over all offsets (dx, dy) with dx^2 + dy^2 <= radius^2 (a disc, not a square):
 //     m10 += dx * I(cx + dx, cy + dy)
 //     m01 += dy * I(cx + dx, cy + dy)
@@ -333,7 +327,7 @@ static float orientation(const ImageF& img, int cx, int cy, int radius) {
     return atan2f(m01, m10);
 }
 
-// TODO: rotated BRIEF descriptor for every keypoint.
+// Rotated BRIEF descriptor for every keypoint.
 //   img      the blurred grayscale image
 //   kps      keypoints from stage 2; fill in kps[k].angle here
 //   pattern  the 256 offset pairs from makeOrbPattern (common.h)
@@ -386,7 +380,7 @@ void describe(const ImageF& img, std::vector<Keypoint>& kps, const std::vector<O
 // Owner: Phan Thanh Bình
 // =====================================================================================
 
-// TODO: Hamming distance = number of differing bits = sum over the 8 words of
+// Hamming distance = number of differing bits = sum over the 8 words of
 //   popcount32(a.w[k] ^ b.w[k]).
 static inline int hamming(const Descriptor& a, const Descriptor& b) {
     int d = 0;
@@ -394,7 +388,7 @@ static inline int hamming(const Descriptor& a, const Descriptor& b) {
     return d;
 }
 
-// TODO: brute-force matching with Lowe's ratio test and cross-check.
+// Brute-force matching with Lowe's ratio test and cross-check.
 //   dA, dB   descriptors of image A and image B;  matches  output
 //   1. Cross-check table (if p.cross_check): for every b in B, find the a in A with the
 //      smallest distance (ties -> smallest a). Store it in best_of_b[b].
@@ -454,7 +448,7 @@ void matchDescriptors(const std::vector<Descriptor>& dA, const std::vector<Descr
 // owner: Quách Châu Hạo Kiệt
 // =====================================================================================
 
-// TODO: Hartley normalization of n points (pts = x0, y0, x1, y1, ...).
+// Hartley normalization of n points (pts = x0, y0, x1, y1, ...).
 //   Build T (3x3, row-major) that moves the points' centroid (cx, cy) to the origin and
 //   scales them so their mean distance from it is sqrt(2):
 //     s = sqrt(2) / mean distance       T = | s  0  -s cx |
@@ -491,7 +485,7 @@ static void normalizePoints(const double* pts, int n, double T[9]) {
     T[8] = 1;
 }
 
-// TODO: DLT - fit H (src -> dst) to n >= 4 point pairs, with H[8] fixed to 1.
+// DLT - fit H (src -> dst) to n >= 4 point pairs, with H[8] fixed to 1.
 //   src, dst  n points each, as x0, y0, x1, y1, ...;  H  output (row-major 3x3)
 //   1. Ts = normalizePoints(src), Td = normalizePoints(dst); normalize every point.
 //   2. Each pair (x, y) -> (u, v) gives two equations in the 8 unknowns h0..h7:
@@ -545,7 +539,7 @@ static bool fitHomography(const double* src, const double* dst, int n, double H[
     return true;
 }
 
-// TODO: count the inliers of H.
+// Count the inliers of H.
 //   src, dst  all matched points (B side and A side), as x0, y0, x1, y1, ...
 //   A pair is an inlier if applyH(H, src) lands within `thresh` pixels of dst
 //   (compare squared distances: dx^2 + dy^2 < thresh^2).
@@ -572,7 +566,7 @@ static int countInliers(const double H[9], const std::vector<double>& src, const
     return inliers;
 }
 
-// TODO: RANSAC. Returns the number of inliers of the final H (0 = no homography found).
+// RANSAC. Returns the number of inliers of the final H (0 = no homography found).
 //   kA, kB   keypoints of A and B;  matches  from stage 4;  H  output
 //   1. Build src (points in B: kB[m.b]) and dst (points in A: kA[m.a]) for every match.
 //      H maps B -> A, so B is the source.
@@ -701,7 +695,7 @@ void computeCanvas(int wA, int hA, int wB, int hB, const double H[9], int& ox, i
     canvasH = (int)ceil(maxY) - oy;
 }
 
-// TODO: inverse warping + bilinear sampling + feathering.
+// Inverse warping + bilinear sampling + feathering.
 //   A, B  the colour images;  H  maps B -> A;  out  the panorama
 //   1. Canvas: start from A's rectangle [0, wA] x [0, hA] and extend it with B's four
 //      corners mapped by H. Clamp the result to [-2 wA, 3 wA] x [-2 hA, 3 hA] so a bad H
