@@ -43,7 +43,7 @@ The dataset is not in git; it is on Google Drive: [Group06_Dataset_ZIP](https://
 ## Requirements
 
 - **GPU:** an NVIDIA GPU with compute capability 7.5 or newer. Tested on a Tesla T4 (16 GB, Google Colab) and a GeForce RTX 5060 Laptop GPU (8 GB). The large (3840×2160) pairs allocate several hundred MB on the GPU (the largest panorama, 11520×10136 RGB, is about 350 MB on its own).
-- **CUDA Toolkit 12 or newer** (tested with 12.x on Colab and 13.4 on Windows). The only CUDA library used is Thrust (top-K sort in stage 2), which ships with the toolkit.
+- **CUDA Toolkit 12 or newer** (tested with 13.0 on Colab and 13.4 on Windows). The only CUDA library used is Thrust (top-K sort in stage 2), which ships with the toolkit.
 - **Host compiler:** C++17; g++ on Linux/Colab, Visual Studio 2022+ C++ Build Tools on Windows.
 - **Python 3** with the packages in `requirements.txt` (preinstalled on Colab) for the tools and the notebook: `pip install -r requirements.txt`.
 - **Profiling (notebook only):** Nsight Systems (`nsys`) and Nsight Compute (`ncu`), both included with the CUDA Toolkit on Colab.
