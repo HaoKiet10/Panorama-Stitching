@@ -11,7 +11,7 @@ Stitches two overlapping photos into one panorama with a six-stage pipeline (gra
 
 **Team:** Quách Châu Hạo Kiệt (23127178), Phan Thanh Bình (23127028), Tôn Thất Minh Đăng (23127037)
 
-**Presentation video:** *(YouTube unlisted link)*
+**Presentation video:** [https://youtu.be/wV3B64jBLEM](https://youtu.be/wV3B64jBLEM)
 
 ## Layout
 
