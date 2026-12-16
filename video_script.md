@@ -52,7 +52,7 @@ Why three sizes? The per-pixel stages scale with the number of pixels, so the la
 
 **Slide 5 — How we measure (1 min)**
 
-All versions run on one Tesla T4 on Colab, in the same session. We time every stage and every copy with CUDA events, do one warm-up run, then average five timed runs. For correctness, every GPU version must give exactly V0's keypoints, matches and inliers, and the same H: on all 12 pairs the difference is 0.000 pixels. For profiling we use Nsight Systems for kernel and API time, and Nsight Compute for memory metrics.
+All versions run on one Tesla T4 on Colab, in the same session. CPU stages are timed with CPU timers, and GPU stages and copies with CUDA events. We do one warm-up run, then average five timed runs. For correctness, every GPU version must match V0's keypoint, match and inlier counts on all 12 pairs, and the mean corner error of its homography against V0's rounds to 0.000 pixels. For profiling we use Nsight Systems to trace kernels and CUDA API calls, and Nsight Compute to measure the memory traffic of each kernel.
 
 We also keep two kinds of time apart. The stage times show the work itself, and the host-to-device and device-to-host lines show the cost of copying data between the CPU and the GPU, which V0 does not pay. Keeping them separate shows clearly where the GPU wins and where the copies take part of that back.
 
@@ -125,13 +125,13 @@ Back to the slides. All numbers are from the notebook's run on the T4, at 1920×
 
 **Slide 6 — V0 profile (40 s)**
 
-We start from the baseline. V0 takes 1.35 seconds per panorama at 1080p. 85% of that is the three per-pixel stages: detect and warp take 37.6% each, preprocessing almost 10%. At 4K V0 needs 4.63 seconds, because the per-pixel stages grow nine times while stages 3 to 5 stay flat.
+We start from the baseline. V0 takes 1.40 seconds per panorama at 1080p, and 85.3% of that is stages 1, 2 and 6: warp and blend take 39.8%, detect 36.1%, preprocessing 9.3%. At 4K V0 needs 4.72 seconds, because stages 1, 2 and 6 take roughly nine times as long as at 720p, while stages 3 to 5 stay almost flat.
 
 Detect is expensive because, for every pixel, it computes Sobel gradients, sums their products over a 5×5 window, and checks a 3×3 neighbourhood. Warp is expensive because every output pixel needs an inverse mapping, bilinear interpolation of three channels, and a blend.
 
 **Slide 7 — Amdahl's ceiling (40 s)**
 
-Before writing any CUDA, we asked how much moving stages 1, 2 and 6 could ever give. If p is their share of the time, the end-to-end speedup cannot pass 1 over 1 minus p. That is 3.5 times at 720p, 6.6 at 1080p and 23.6 at 4K. Keep these ceilings in mind.
+Before writing any CUDA, we asked how much moving stages 1, 2 and 6 could ever give. If p is their share of V0's time, Amdahl's law gives an ideal speedup of 1 over 1 minus p: it assumes those stages take zero time and everything else stays the same. That is 3.5 times at 720p, 6.8 at 1080p and 23.5 at 4K. Keep these ceilings in mind.
 
 This number guided our plan. It told us that at 720p no amount of kernel tuning can beat 3.5 times, and that the real potential lies at higher resolutions.
 
@@ -141,13 +141,13 @@ V1 is the direct port: one thread per pixel, all data in global memory. Grayscal
 
 **Slide 9 — V1 results (40 s)**
 
-This simple port already gets 6.17 times end to end at 1080p: 93% of the 6.6 ceiling. On stages 1, 2 and 6 alone it is 212 times faster, from 1,144 milliseconds down to 5.4. And the result is identical to V0 on all 12 pairs.
+This simple port already gets 5.57 times end to end at 1080p: 82% of the ideal 6.8. On stages 1, 2 and 6 alone it is 237 times faster, from 1,192 milliseconds down to 5.04. And on all 12 pairs its counts match V0, with a mean corner error that rounds to 0.000 pixels.
 
 The GPU stages are now so fast that the CPU stages and the copies make up almost all of the remaining time.
 
 **Slide 10 — V1 profile (40 s)**
 
-To pick the next optimization we profiled V1. The two blur kernels are more than half of all GPU time. Each thread reads its whole neighbourhood straight from global memory, 5.18 million load requests per run. Nsight Compute shows a 76 to 78% L1 hit rate: neighbouring threads read mostly the same pixels. That reuse is what shared memory is made for.
+To pick the next optimization we profiled V1. The two blur kernels take 51.7% of all GPU kernel time. Each blur issues 5.18 million global load requests per run, because every warp loads the pixels and the weights at all five taps. Nsight Compute shows that L1 serves 76 to 78% of the requested sectors: neighbouring threads read mostly the same pixels. Shared-memory tiles let the threads of a block reuse those overlapping pixels explicitly.
 
 This is why we profiled before optimizing: the profile told us both what was slow and why it was slow.
 
@@ -157,37 +157,37 @@ In V2 each block loads its tile once, plus a halo of r pixels on each side, into
 
 **Slide 12 — V2 results (40 s)**
 
-These are Nsight Compute numbers, with clocks locked. Load requests fell by 72 to 85%, as planned. The blur got faster: 7% for rows and 21% for columns, whose vertical neighbours were the least cache-friendly. But the tiled Sobel became 1.76 times slower.
+These are Nsight Compute numbers at 1080p. Tiling cut global load requests by 72 to 85%, as planned. The blur got faster: 6.65% for rows and 20.9% for columns, where the aligned tile loads cut requests by 85%. But the tiled Sobel took 76.4% longer, even though its load requests fell by 72%, and its DRAM reads rose by 6.2%.
 
 Why did fewer requests not make the blur much faster? In V1 most of that data was already coming from the L1 cache, so the shared-memory tile mainly saved cache lookups, not trips to DRAM.
 
 **Slide 13 — V2 lesson (40 s)**
 
-Why? V1's Sobel already hit L1 82% of the time: the cache was reusing the small 3×3 window for free. Tiling added a load phase and a barrier, and saved nothing below L1: its L2 reads are unchanged. Shared memory only pays when the cache is not already doing the job.
+Why? V1's Sobel already hit L1 on 82.4% of its global-load sectors: the cache was reusing the small 3×3 window for free. The shared-memory loads themselves were clean, with zero excess wavefronts. But tiling adds halo loads and a syncthreads barrier, and saved nothing below L1: L2 read sectors rose 0.6%, and DRAM reads rose 6.2%. Shared memory only pays when the cache is not already doing the job.
 
 **Slide 14 — V3 design (40 s)**
 
-V3 targets the warp. In V2 each output pixel reads four neighbours per channel and interpolates them itself. In V3 photo B is stored once as RGBA in a CUDA array behind a texture object with linear filtering, so one tex2D call returns the interpolated colour. The inverse homography moves to constant memory.
+V3 targets the warp. In V2 each output pixel reads four neighbours for each of three channels, clamps the sampled coordinates and interpolates them itself. In V3 one tex2D call returns the interpolated colour, with the hardware doing the filtering and the clamping. To set it up, rgbToRgbaKernel packs photo B into a temporary RGBA buffer, and a copy fills the CUDA array behind the texture object. The nine coefficients of the inverse homography move to constant memory.
 
 The texture path also has its own cache, built for two-dimensional locality, which suits the irregular reads of a warp, where neighbouring output pixels map to nearby but not consecutive input pixels.
 
 **Slide 15 — V3 results (40 s)**
 
-The warp kernel is 33% faster, 602 against 402 microseconds, with about nine times fewer global load requests. Even with the 83-microsecond RGBA conversion, the GPU work is 19% less. But stage 6 as a whole is not faster: allocating, filling and freeing the array every run, and the extra synchronisation, cost about what we saved.
+The warp kernel is 33.1% faster, from 602 to 402 microseconds, and its global load requests fall from 1.65 million to 0.19 million. Even with the RGBA conversion, the V3 warp work takes 486 microseconds. But stage 6 as a whole took longer: at 1080p its mean rose from 1.06 to 1.87 milliseconds, because allocating the array, copying into it and the extra synchronisation now happen on every run, inside the stage timer. Freeing the array comes after it.
 
 **Slide 16 — All versions (40 s)**
 
-End to end, every GPU version is between 3 and 14 times faster than V0, and close to the ceiling at 720p and 1080p. But look at V1, V2 and V3: their order changes from one size to the next.
+End to end, the GPU versions ran between 2.88 and 13.80 times faster than V0. In this sweep V1 had the lowest mean at 1080p, and V3 the lowest at 720p and 4K. At 1080p V3 was the slowest, at 4.23 times.
 
-At 4K the speedup reaches between 10.6 and 13.9 times, still well below the 23.6 ceiling, partly because the copies grow with the image too.
+At 4K the speedup reaches between 11.3 and 13.8 times, still well below the ideal 23.5, partly because the copies grow with the image too.
 
 **Slide 17 — Reading the numbers (45 s)**
 
-That is noise. Stage 4 runs the same CPU code in all three GPU versions, yet took 124, 153 and 123 milliseconds. That swing alone is bigger than all of V1's GPU work. Colab's GPU clocks also vary: V1's GPU stages took 6.0 milliseconds in one session and 5.4 in the next. Nsight Compute locks the clocks and repeats to within 0.01%, so that is how we judge each optimization.
+Should we read that order as a ranking of the optimizations? Not directly. The CPU timing varied across versions and scenes. Matching runs the same C++ code in V1, V2 and V3, yet at 1080p it took 153, 154 and 190 milliseconds. V3's slow 1080p mean comes from one scene: close indoor took 547 milliseconds, while the other two took 219 to 224. GPU timings varied too: kernels that did not change took 27.6% longer in the V2 run, and we could not verify the GPU clocks. So the end-to-end rankings describe this sweep, and the per-kernel profiles show what each optimization really changed inside the GPU stages.
 
 **Slide 18 — What is left (40 s)**
 
-After V1, the GPU stages are under 3% of the time. Matching is more than half, describing another 18%, and copying data back 7.5%. At 4K the copy back takes 70 milliseconds, against 22 for all the GPU stages together. So the next speedups must come from the CPU stages and the transfers.
+After V1, the GPU stage timers account for only 2% of the time at 1080p. Matching is 61.1%, describing another 16.1%, the copy back 6.4% and homography 5.2%. The remaining 8.1% outside the bars is allocation and host set-up. At 4K the device-to-host copies take 63.3 milliseconds, against 20.3 for stages 1, 2 and 6 together. So the next speedups must come from the CPU stages and the transfers.
 
 Pinned memory for the copies, and moving matching to the GPU, are therefore the two natural next steps.
 
@@ -195,13 +195,13 @@ Pinned memory for the copies, and moving matching to the GPU, are therefore the 
 
 **Slide 19 — Output (40 s)**
 
-Here is the indoor panorama at 1080p: 243 matches and 153 inliers. Its corners are on average 12.8 pixels from where OpenCV's homography puts them, and every version computes exactly the same H. V3 samples photo B through the texture unit, so its pixel colours can differ very slightly, but the geometry is identical.
+Here is the indoor panorama at 1080p: 243 matches and 153 inliers. Its corners are on average 12.8 pixels from where OpenCV's homography puts them, and for V1 to V3 the corner error against V0 rounds to 0.000 pixels. V3 samples photo B through the texture unit, so its pixel colours can differ very slightly, but the geometry is the same.
 
 In the overlap you can see the feathering: the weight of each photo falls off towards its edge, so differences in exposure fade smoothly instead of forming a hard line. The black regions are simply parts of the canvas that neither photo covers. The notebook's results gallery shows the panoramas of the other scenes as well, built by the same code.
 
 **Slide 20 — Where stitching gets fragile (1 min)**
 
-Stitching is not equally reliable everywhere. On the challenging scene, inliers fall from 131 at 720p to 35 at 1080p and only 7 at 4K. Outdoor drops to 10 at 4K. This is the same in every version, because stages 3 to 5 are V0's code: it is a limit of the algorithm, not of the parallelisation. Our best explanation is that a fixed budget of 2,000 keypoints and fixed-size ORB patches see finer detail at 4K, which matches less well between two viewpoints. A multi-scale detector should help.
+Stitching is not equally reliable everywhere. On the challenging scene, inliers fall from 131 at 720p to 35 at 1080p and only 7 at 4K. Outdoor drops to 10 at 4K. This is the same in every version, because stages 3 to 5 are V0's code: it is a limit of the algorithm, not of the parallelisation. Our best explanation is that with a fixed budget of 2,000 keypoints and fixed-size ORB patches, larger images likely leave fewer reliable matches between two viewpoints. A multi-scale detector should help.
 
 It is important to keep these two questions apart. Parallelisation changed how fast we get the answer, but not the answer itself. A better answer on hard scenes needs changes to the algorithm, such as an image pyramid or a keypoint budget that grows with the image size.
 
@@ -209,18 +209,18 @@ It is important to keep these two questions apart. Parallelisation changed how f
 
 Three lessons, one from each GPU version.
 
-First, from V1: move the per-pixel work. The simplest port, one thread per pixel in global memory, already reached 6.17 of a possible 6.6 at 1080p, and 12 times at 4K. Most of the speedup came from choosing the right stages, not from clever kernels. In other words, choosing what to parallelise mattered more than how cleverly we parallelised it.
+First, from V1: move the per-pixel work. The simplest port, one thread per pixel in global memory, already runs 5.57 times faster at 1080p and 12.64 times faster at 4K end to end. Most of the speedup came from choosing the right stages, not from clever kernels. In other words, choosing what to parallelise mattered more than how cleverly we parallelised it.
 
-Second, from V2: profile before tiling. Shared memory sped up the blur by 7 to 21%, but made Sobel 1.76 times slower, because L1 was already reusing its small window. Fewer load requests did not mean a faster kernel; Nsight Compute showed us why.
+Second, from V2: profile before tiling. The tiled blurs took 7 to 21% less time, but the tiled Sobel took 76% longer and read 6% more from DRAM, because L1 was already reusing its small window. Fewer load requests did not mean a faster kernel; Nsight Compute showed us why.
 
-Third, from V3: count the set-up. The texture unit made the warp kernel a third faster, but creating and freeing the texture array on every run took that gain back inside stage 6.
+Third, from V3: count the set-up. Texture sampling cut the warp kernel's time by 33.1%, but setting up the texture on every run made stage 6 as a whole take longer.
 
-Two more general lessons. Measuring correctly is as important as optimizing: without locked clocks and repeated profiling, we would have read noise as speedups or slowdowns. And correctness checks come first: because every version was compared against V0 on all 12 pairs, we could change kernels freely and know at once if something broke.
+Two more general lessons. Measuring carefully is as important as optimizing: end-to-end times on a shared Colab machine vary from run to run, so we relied on per-kernel profiles to judge each change. And correctness checks come first: because every version was compared against V0 on all 12 pairs, we could change kernels freely and know at once if something broke.
 
-With more time we would do three things. Move stages 3 to 5 to the GPU: ORB descriptors per keypoint, brute-force Hamming matching, and RANSAC hypotheses in parallel, since they are now most of the time. Use pinned host memory for the panorama copy back, which costs 70 milliseconds at 4K. And allocate the texture array once and reuse it between frames.
+With more time we would do three things. Move stages 3 to 5 to the GPU: ORB descriptors per keypoint, brute-force Hamming matching, and RANSAC hypotheses in parallel, since they are now most of the time. Use pinned host memory for the device-to-host copies, which take 63.3 milliseconds at 4K in V1. And allocate the texture array once and reuse it across frames.
 
 **Slide 22 — Thank you (20 s)**
 
-That is our project: four versions, one result, and a GPU pipeline up to 13.85 times faster end to end.
+That is our project: four versions, one result, and a GPU pipeline up to 13.80 times faster end to end.
 
-To summarise: V1 alone gave 6.17 times at 1080p and 12 times at 4K, V2 showed that shared memory only helps when the cache is not already doing the job, and V3 showed that set-up costs can cancel a faster kernel. The code is on GitHub at HaoKiet10/Panorama-Stitching. Thank you for watching.
+To summarise: V1 alone gave 5.57 times at 1080p and 12.64 times at 4K, V2 showed that shared memory only helps when the cache is not already doing the job, and V3 showed that set-up costs can cancel a faster kernel. The code is on GitHub at HaoKiet10/Panorama-Stitching. Thank you for watching.
